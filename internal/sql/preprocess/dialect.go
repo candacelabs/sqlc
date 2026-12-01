@@ -64,6 +64,14 @@ type Dialect struct {
 }
 
 var dialects = map[config.Engine]Dialect{
+	config.EngineDuckDB: {
+		Style:              StyleDollar,
+		AtSign:             true,
+		DollarQuote:        true,
+		DollarNumber:       true,
+		Question:           true,
+		NestedBlockComment: true,
+	},
 	config.EnginePostgreSQL: {
 		Style:              StyleDollar,
 		AtSign:             true,

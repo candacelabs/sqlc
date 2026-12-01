@@ -20,6 +20,9 @@ func (a *analyzer) projectTarget(rt *ast.ResTarget) error {
 		}
 	}
 
+	if expanded, err := a.projectModifiedStars(rt); expanded || err != nil {
+		return err
+	}
 	t, err := a.typeExpr(rt.Val)
 	if err != nil {
 		return err
@@ -131,14 +134,20 @@ func (a *analyzer) emitStar(rt *ast.ResTarget, fields []string) {
 	}
 	// The star is reported along with the columns it covers, so the query text
 	// can be rewritten to name them.
-	star := core.StarExpansion{Location: rt.Location, Fields: fields}
+	star := core.StarExpansion{Location: rt.Location, Fields: fields, ResultColumn: -1}
+	if a.root {
+		star.ResultColumn = len(a.columns)
+	}
 	if rt.Name != nil {
 		star.Alias = *rt.Name
 	}
+	expand := true
 	for _, rel := range a.scope.rels {
 		if relName != "" && rel.alias != relName {
 			continue
 		}
+		a.dynamicResult = a.dynamicResult || rel.dynamic
+		expand = expand && !rel.keepStar
 		a.columns = slices.Grow(a.columns, len(rel.cols))
 		star.Columns = slices.Grow(star.Columns, len(rel.cols))
 		for _, c := range rel.cols {
@@ -165,5 +174,7 @@ func (a *analyzer) emitStar(rt *ast.ResTarget, fields []string) {
 			})
 		}
 	}
-	a.recordStar(star)
+	if expand {
+		a.recordStar(star)
+	}
 }

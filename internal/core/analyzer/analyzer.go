@@ -15,6 +15,7 @@ func Prepare(cat *core.Catalog, stmt ast.Node) (core.PrepareResult, error) {
 		cat:    cat,
 		params: map[int]core.Parameter{},
 		stars:  &[]core.StarExpansion{},
+		root:   true,
 	}
 	switch s := stmt.(type) {
 	case *ast.SelectStmt:
@@ -49,6 +50,12 @@ type analyzer struct {
 	columns []core.Column
 	params  map[int]core.Parameter
 	command core.Command
+	root    bool
+
+	dynamicResult bool
+
+	// columnStars are the column instances for the current COLUMNS expression.
+	columnStars map[*ast.StarExpr]starOutput
 
 	// outer is the scope of the query this one is nested in, which a
 	// correlated subquery refers to.
@@ -135,9 +142,10 @@ func (a *analyzer) result() core.PrepareResult {
 		}
 	}
 	res := core.PrepareResult{
-		Command:    a.command,
-		Columns:    a.columns,
-		Parameters: orderedParams(a.params),
+		Command:       a.command,
+		Columns:       a.columns,
+		Parameters:    orderedParams(a.params),
+		DynamicResult: a.dynamicResult,
 	}
 	if a.stars != nil {
 		res.Stars = *a.stars
@@ -193,15 +201,18 @@ func (a *analyzer) analyzeSelect(s *ast.SelectStmt) error {
 	}
 
 	if s.WhereClause != nil {
-		if _, err := a.typeExpr(s.WhereClause); err != nil {
+		if err := a.typeExpandedExpr(s.WhereClause); err != nil {
 			return fmt.Errorf("where: %w", err)
 		}
 	}
-	if items := listItems(s.GroupClause); items != nil {
-		for _, g := range items {
-			if _, err := a.typeExpr(g); err != nil {
-				return fmt.Errorf("group by: %w", err)
-			}
+	for _, g := range listItems(s.GroupClause) {
+		if err := a.typeExpandedExpr(g); err != nil {
+			return fmt.Errorf("group by: %w", err)
+		}
+	}
+	for _, d := range listItems(s.DistinctClause) {
+		if err := a.typeExpandedExpr(d); err != nil {
+			return fmt.Errorf("distinct on: %w", err)
 		}
 	}
 	if s.HavingClause != nil {
@@ -230,7 +241,7 @@ func (a *analyzer) analyzeSelect(s *ast.SelectStmt) error {
 	}
 	for _, item := range listItems(s.SortClause) {
 		if sb, ok := item.(*ast.SortBy); ok {
-			if _, err := a.typeExpr(sb.Node); err != nil {
+			if err := a.typeExpandedExpr(sb.Node); err != nil {
 				return fmt.Errorf("order by: %w", err)
 			}
 		}
@@ -277,9 +288,11 @@ func (a *analyzer) analyzeSetOperation(s *ast.SelectStmt) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.subquery(s.Rarg); err != nil {
+	right, err := a.subquery(s.Rarg)
+	if err != nil {
 		return err
 	}
+	a.dynamicResult = left.dynamicResult || right.dynamicResult
 	a.columns = left.columns
 	a.scope = left.scope
 	return nil
@@ -300,11 +313,12 @@ func (a *analyzer) bindCTEs(with *ast.WithClause) error {
 		if !ok {
 			continue
 		}
-		cols, err := a.subqueryColumns(sel)
+		sub, err := a.subquery(sel)
 		if err != nil {
 			return fmt.Errorf("with %s: %w", *cte.Ctename, err)
 		}
-		rel := derivedRel(*cte.Ctename, cols)
+		rel := derivedRel(*cte.Ctename, sub.columns)
+		rel.dynamic, rel.keepStar = sub.dynamicResult, sub.dynamicResult
 		renameColumns(&rel, cte.Aliascolnames)
 		if a.ctes == nil {
 			a.ctes = map[string]scopeRel{}

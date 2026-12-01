@@ -251,7 +251,7 @@ func (c *cc) convertRecursiveCTENode(n *dw.RecursiveCTENode) ast.Node {
 func (c *cc) convertResTarget(expr dw.Expr) *ast.ResTarget {
 	res := &ast.ResTarget{
 		Val:      c.convertExpr(expr),
-		Location: c.loc(expr),
+		Location: expr.Pos(),
 	}
 	if alias := expr.GetAlias(); alias != "" {
 		name := identifier(alias)
@@ -340,6 +340,16 @@ func (c *cc) convertTableRef(ref dw.TableRef) ast.Node {
 		}
 	case *dw.TableFunctionRef:
 		return c.convertTableFunctionRef(t)
+	case *dw.PivotRef:
+		if len(t.UnpivotNames) == 0 {
+			return c.convertPivotRef(t)
+		}
+		return todo(t)
+	case *dw.ShowRef:
+		if t.ShowType == dw.ShowTypeDescribe && t.Query != nil {
+			return &ast.DescribeRef{Query: c.convertQueryNode(t.Query)}
+		}
+		return todo(t)
 	case *dw.ExpressionListRef:
 		// A VALUES list used as a relation becomes a values subquery.
 		sub := &ast.RangeSubselect{
@@ -509,6 +519,7 @@ func (c *cc) convertConstant(e *dw.ConstantExpression) ast.Node {
 func (c *cc) convertParameter(e *dw.ParameterExpression) ast.Node {
 	return &ast.ParamRef{
 		Number:   e.Number,
+		Name:     e.Name,
 		Dollar:   e.Kind == dw.ParameterNumbered || e.Kind == dw.ParameterNamed,
 		Location: c.loc(e),
 	}
@@ -574,6 +585,11 @@ func (c *cc) convertFunction(e *dw.FunctionExpression) ast.Node {
 
 func (c *cc) convertOperator(e *dw.OperatorExpression) ast.Node {
 	switch e.Type {
+	case dw.OperatorUnpack:
+		if len(e.Operands) == 1 {
+			return &ast.UnpackExpr{Value: c.convertExpr(e.Operands[0]), Location: c.loc(e)}
+		}
+		return todo(e)
 	case dw.OperatorNot:
 		// NOT IN parses as NOT wrapping an IN.
 		if len(e.Operands) == 1 {
@@ -767,10 +783,9 @@ func (c *cc) convertSubquery(e *dw.SubqueryExpression) ast.Node {
 }
 
 func (c *cc) convertStar(e *dw.StarExpression) ast.Node {
-	// COLUMNS(...) and EXCLUDE/REPLACE/RENAME modifiers have no equivalent.
 	if e.Columns || e.Expr != nil || len(e.ExcludeList) > 0 ||
 		len(e.QualifiedExcludeList) > 0 || len(e.ReplaceList) > 0 || len(e.RenameList) > 0 {
-		return todo(e)
+		return c.convertModifiedStar(e)
 	}
 	fields := &ast.List{}
 	if e.RelationName != "" {

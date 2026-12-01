@@ -219,12 +219,27 @@ func Dialected(d Dialect, src string) *Result {
 		stmt.Params = number(d, occs)
 		stmt.Numbers = map[int]int{}
 
+		// DuckDB accepts ? as well as $n. When macros introduce numbered
+		// parameters, give each existing anonymous parameter its assigned
+		// number explicitly so rearranged numbering cannot change binding.
+		numberAnonymous := false
+		if d.Style == StyleDollar && d.Question {
+			for _, occ := range occs {
+				if occ.kind == kindArg || occ.kind == kindNarg || occ.kind == kindSlice {
+					numberAnonymous = true
+					break
+				}
+			}
+		}
 		prev := start
 		for i := range occs {
 			occ := &occs[i]
 			b.WriteString(src[prev:occ.start])
 			newStart := b.Len()
 			replacement := d.replacement(occ)
+			if numberAnonymous && occ.kind == kindNative && !occ.explicit {
+				replacement = fmt.Sprintf("$%d", occ.number)
+			}
 			b.WriteString(replacement)
 			newEnd := b.Len()
 			prev = occ.end

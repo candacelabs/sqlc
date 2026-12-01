@@ -25,7 +25,7 @@ func (c *Compiler) expandCore(raw *ast.RawStmt, stars []core.StarExpansion) []so
 		// GROUP BY x" reports the star in the subquery once per pass. The
 		// passes agree on what the star covers, and editing the same reference
 		// twice would overlap, so only the first is kept.
-		if seen[star.Location] {
+		if star.Location < raw.StmtLocation || seen[star.Location] {
 			continue
 		}
 		seen[star.Location] = true
