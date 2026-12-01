@@ -92,7 +92,7 @@ type {{.Name}} string
 
 const (
 	{{- range .Constants}}
-	{{.Name}} {{.Type}} = "{{.Value}}"
+	{{.Name}} {{.Type}} = {{printf "%q" .Value}}
 	{{- end}}
 )
 
@@ -134,10 +134,12 @@ func (ns Null{{.Name}}) Value() (driver.Value, error) {
 
 {{ if $.EmitEnumValidMethod }}
 func (e {{.Name}}) Valid() bool {
+  {{ if .Constants -}}
   switch e {
   case {{ range $idx, $name := .Constants }}{{ if ne $idx 0 }},{{ "\n" }}{{ end }}{{ .Name }}{{ end }}:
     return true
   }
+  {{ end -}}
   return false
 }
 {{ end }}

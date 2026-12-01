@@ -728,6 +728,41 @@ func (q *Queries) ListClassColumns(ctx context.Context, classOid int64) ([]ListC
 	return items, nil
 }
 
+const listEnumTypesInNamespace = `-- name: ListEnumTypesInNamespace :many
+SELECT oid, name
+FROM sql_type
+WHERE namespace_oid = ? AND typtype = 'e' AND family_oid IS NULL
+ORDER BY oid
+`
+
+type ListEnumTypesInNamespaceRow struct {
+	Oid  int64
+	Name string
+}
+
+func (q *Queries) ListEnumTypesInNamespace(ctx context.Context, namespaceOid int64) ([]ListEnumTypesInNamespaceRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEnumTypesInNamespace, namespaceOid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEnumTypesInNamespaceRow
+	for rows.Next() {
+		var i ListEnumTypesInNamespaceRow
+		if err := rows.Scan(&i.Oid, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNamespaces = `-- name: ListNamespaces :many
 SELECT oid, name FROM sql_namespace ORDER BY oid
 `

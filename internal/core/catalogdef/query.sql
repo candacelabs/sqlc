@@ -52,6 +52,12 @@ FROM sql_type_arg
 WHERE type_oid = ?
 ORDER BY ord;
 
+-- name: ListEnumTypesInNamespace :many
+SELECT oid, name
+FROM sql_type
+WHERE namespace_oid = ? AND typtype = 'e' AND family_oid IS NULL
+ORDER BY oid;
+
 -- name: TypeOIDByExpr :one
 SELECT t.oid
 FROM sql_type t

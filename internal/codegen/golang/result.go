@@ -13,19 +13,32 @@ import (
 	"github.com/sqlc-dev/sqlc/internal/plugin"
 )
 
+// enumDefaultSchema is where an unqualified enum name in a type expression
+// is declared. DuckDB puts types in main, independently of the relation
+// catalog's default schema.
+func enumDefaultSchema(req *plugin.GenerateRequest) string {
+	if req.Settings.Engine == engineDuckDB {
+		return "main"
+	}
+	return req.Catalog.DefaultSchema
+}
+
+func enumSQLName(schema, name, defaultSchema string) string {
+	if schema == defaultSchema {
+		return name
+	}
+	return schema + "_" + name
+}
+
 func buildEnums(req *plugin.GenerateRequest, options *opts.Options) []Enum {
+	defaultSchema := enumDefaultSchema(req)
 	var enums []Enum
 	for _, schema := range req.Catalog.Schemas {
 		if schema.Name == "pg_catalog" || schema.Name == "information_schema" {
 			continue
 		}
 		for _, enum := range schema.Enums {
-			var enumName string
-			if schema.Name == req.Catalog.DefaultSchema {
-				enumName = enum.Name
-			} else {
-				enumName = schema.Name + "_" + enum.Name
-			}
+			enumName := enumSQLName(schema.Name, enum.Name, defaultSchema)
 
 			e := Enum{
 				Name:      StructName(enumName, options),
@@ -41,15 +54,16 @@ func buildEnums(req *plugin.GenerateRequest, options *opts.Options) []Enum {
 			seen := make(map[string]struct{}, len(enum.Vals))
 			for i, v := range enum.Vals {
 				value := EnumReplace(v)
-				if _, found := seen[value]; found || value == "" {
-					value = fmt.Sprintf("value_%d", i)
+				name := StructName(enumName+"_"+value, options)
+				for suffix := i; ; suffix++ {
+					if _, found := seen[name]; !found && value != "" {
+						break
+					}
+					value = fmt.Sprintf("value_%d", suffix)
+					name = StructName(enumName+"_"+value, options)
 				}
-				e.Constants = append(e.Constants, Constant{
-					Name:  StructName(enumName+"_"+value, options),
-					Value: v,
-					Type:  e.Name,
-				})
-				seen[value] = struct{}{}
+				e.Constants = append(e.Constants, Constant{Name: name, Value: v, Type: e.Name})
+				seen[name] = struct{}{}
 			}
 			enums = append(enums, e)
 		}

@@ -10,9 +10,8 @@ import (
 
 // coreResultCatalog dumps the core catalog into the legacy catalog shape a
 // Result carries, so codegen sees the same table models either way a query
-// set was analyzed. Only relations make the trip: codegen reads tables and
-// their columns to build models, and none of the types, functions or
-// operators the core catalog also holds.
+// set was analyzed. Tables, their columns, and named enums are used to build
+// models.
 func coreResultCatalog(c *core.Catalog) (*catalog.Catalog, error) {
 	cat := catalog.New("public")
 	namespaces, err := c.Namespaces()
@@ -21,6 +20,13 @@ func coreResultCatalog(c *core.Catalog) (*catalog.Catalog, error) {
 	}
 	for _, ns := range namespaces {
 		schema := &catalog.Schema{Name: ns.Name}
+		enums, err := c.EnumTypesInNamespace(ns.OID)
+		if err != nil {
+			return nil, err
+		}
+		for _, enum := range enums {
+			schema.Types = append(schema.Types, &catalog.Enum{Name: enum.Name, Vals: enum.Labels})
+		}
 		tables, err := c.TablesInNamespace(ns.OID)
 		if err != nil {
 			return nil, err
