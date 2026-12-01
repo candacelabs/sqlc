@@ -14,6 +14,10 @@ type scope struct {
 type scopeRel struct {
 	alias    string
 	classOID int64
+	// keepStar keeps the native SQL projection for generated relation columns.
+	keepStar bool
+	// dynamic indicates that the relation may have columns beyond cols.
+	dynamic bool
 	// cols is the catalog's column list, held as-is rather than copied into a
 	// scope-local column type.
 	cols []core.ClassColumn
@@ -58,6 +62,20 @@ func (a *analyzer) appendFromItem(sc *scope, item ast.Node) error {
 		return a.appendFromItem(sc, v.Rarg)
 	case *ast.RangeFunction:
 		rel, err := a.bindRangeFunction(v)
+		if err != nil {
+			return err
+		}
+		sc.rels = append(sc.rels, rel)
+		return nil
+	case *ast.PivotRef:
+		rel, err := a.bindPivot(v)
+		if err != nil {
+			return err
+		}
+		sc.rels = append(sc.rels, rel)
+		return nil
+	case *ast.DescribeRef:
+		rel, err := a.bindDescribe(v)
 		if err != nil {
 			return err
 		}
@@ -145,7 +163,7 @@ func (a *analyzer) bindRangeSubselect(rs *ast.RangeSubselect) (scopeRel, error) 
 	if !ok {
 		return scopeRel{}, fmt.Errorf("subquery: unsupported %T", rs.Subquery)
 	}
-	cols, err := a.subqueryColumns(sel)
+	sub, err := a.subquery(sel)
 	if err != nil {
 		return scopeRel{}, err
 	}
@@ -153,7 +171,8 @@ func (a *analyzer) bindRangeSubselect(rs *ast.RangeSubselect) (scopeRel, error) 
 	if rs.Alias != nil && rs.Alias.Aliasname != nil {
 		alias = *rs.Alias.Aliasname
 	}
-	rel := derivedRel(alias, cols)
+	rel := derivedRel(alias, sub.columns)
+	rel.dynamic, rel.keepStar = sub.dynamicResult, sub.dynamicResult
 	if rs.Alias != nil {
 		renameColumns(&rel, rs.Alias.Colnames)
 	}

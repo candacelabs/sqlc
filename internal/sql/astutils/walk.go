@@ -764,6 +764,40 @@ func Walk(f Visitor, node ast.Node) {
 			Walk(f, n.Constraints)
 		}
 
+	case *ast.PivotRef:
+		if n.Source != nil {
+			Walk(f, n.Source)
+		}
+		if n.Columns != nil {
+			Walk(f, n.Columns)
+		}
+		if n.Aggregates != nil {
+			Walk(f, n.Aggregates)
+		}
+
+	case *ast.PivotColumn:
+		if n.Expressions != nil {
+			Walk(f, n.Expressions)
+		}
+
+	case *ast.DescribeRef:
+		if n.Query != nil {
+			Walk(f, n.Query)
+		}
+
+	case *ast.UnpackExpr:
+		if n.Value != nil {
+			Walk(f, n.Value)
+		}
+
+	case *ast.StarExpr:
+		if n.Selector != nil {
+			Walk(f, n.Selector)
+		}
+		if n.Replace != nil {
+			Walk(f, n.Replace)
+		}
+
 	case *ast.CreateTypeAliasStmt:
 		if n.Name != nil {
 			Walk(f, n.Name)

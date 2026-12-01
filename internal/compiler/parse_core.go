@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sqlc-dev/sqlc/internal/config"
 	"github.com/sqlc-dev/sqlc/internal/core"
 	coreanalyzer "github.com/sqlc-dev/sqlc/internal/core/analyzer"
 	"github.com/sqlc-dev/sqlc/internal/metadata"
@@ -55,23 +56,38 @@ func (c *Compiler) parseQueryCore(raw *ast.RawStmt, src string, pre *preprocess.
 
 	var cols []*Column
 	var params []Parameter
+	var dynamicResult bool
 	switch raw.Stmt.(type) {
 	case *ast.SelectStmt, *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt:
 		res, err := coreanalyzer.Prepare(c.coreCatalog, raw)
 		if err != nil {
 			return nil, err
 		}
-		for _, col := range res.Columns {
-			cols = append(cols, coreColumn(col))
+		dynamicResult = res.DynamicResult
+		cols, err = coreResultColumns(res, pre.Embeds)
+		if err != nil {
+			return nil, err
 		}
 		placeholders, err := placeholderNames(raw)
 		if err != nil {
 			return nil, err
 		}
+		edits := c.expandCore(raw, res.Stars)
 		for _, p := range res.Parameters {
-			params = append(params, Parameter{Number: p.Number, Column: coreParamColumn(p, namedParams), Name: placeholders[p.Number]})
+			col := coreParamColumn(p, namedParams)
+			if c.conf.Engine == config.EngineDuckDB && col.IsSqlcSlice {
+				duckdbSliceType(col, p.Type)
+			}
+			params = append(params, Parameter{Number: p.Number, Column: col, Name: placeholders[p.Number]})
 		}
-		expanded, err = source.Mutate(rawSQL, c.expandCore(raw, res.Stars))
+		if c.conf.Engine == config.EngineDuckDB && len(pre.Slices) > 0 {
+			slices, err := duckdbSliceEdits(raw, pre.Slices)
+			if err != nil {
+				return nil, err
+			}
+			edits = append(edits, slices...)
+		}
+		expanded, err = source.Mutate(rawSQL, edits)
 		if err != nil {
 			return nil, err
 		}
@@ -89,6 +105,17 @@ func (c *Compiler) parseQueryCore(raw *ast.RawStmt, src string, pre *preprocess.
 		return nil, err
 	}
 	md.Comments = comments
+	if dynamicResult && (cmd == metadata.CmdOne || cmd == metadata.CmdMany) {
+		// A table alias as a value in DuckDB is a STRUCT of that row. It
+		// preserves native values while giving sqlc one column to scan
+		// even when a PIVOT chooses the fields based on the live data.
+		trimmed = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(trimmed), ";"))
+		trimmed = "SELECT sqlc_pivot_row AS pivot_row FROM (\n" + trimmed + "\n) AS sqlc_pivot_row;"
+		if _, err := c.newParser().Parse(strings.NewReader(trimmed)); err != nil {
+			return nil, fmt.Errorf("dynamic PIVOT wrapper is invalid: %w", err)
+		}
+		cols = []*Column{{Name: "pivot_row", DataType: "struct", NotNull: true, TypeExpr: &core.TypeExpr{Name: "struct"}}}
+	}
 
 	var insertTable *ast.TableName
 	if ins, ok := raw.Stmt.(*ast.InsertStmt); ok {

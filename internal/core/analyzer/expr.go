@@ -34,11 +34,24 @@ func (a *analyzer) typeExpr(n ast.Node) (exprType, error) {
 	case *ast.TODO:
 		return exprType{}, nil
 
+	case *unpackedColumn:
+		return e.typ, nil
+
 	case *ast.A_Const:
 		return a.typeConst(e)
 
 	case *ast.ColumnRef:
 		return a.typeColumnRef(e)
+
+	case *ast.StarExpr:
+		col, ok := a.columnStars[e]
+		if !ok {
+			return exprType{}, fmt.Errorf("column wildcard is not supported in this expression")
+		}
+		if col.replacement != nil {
+			return a.typeExpr(col.replacement)
+		}
+		return columnType(col.rel, col.col), nil
 
 	case *ast.ParamRef:
 		return a.typeParamRef(e)
@@ -487,7 +500,11 @@ func (a *analyzer) typeCoalesce(e *ast.CoalesceExpr) (exprType, error) {
 	var out exprType
 	found := false
 	nullable := true
-	for _, n := range listItems(e.Args) {
+	args, err := a.unpackColumnArgs(e.Args)
+	if err != nil {
+		return exprType{}, err
+	}
+	for _, n := range args {
 		t, err := a.typeExpr(n)
 		if err != nil {
 			return exprType{}, err
@@ -870,7 +887,10 @@ func (a *analyzer) typeFuncCall(f *ast.FuncCall) (exprType, error) {
 		return exprType{typeOID: oid, nullable: false}, nil
 	}
 
-	args := listItems(f.Args)
+	args, err := a.unpackColumnArgs(f.Args)
+	if err != nil {
+		return exprType{}, err
+	}
 	argTypes := make([]exprType, 0, len(args))
 	argOIDs := make([]int64, 0, len(args))
 	anyNullable := false

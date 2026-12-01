@@ -14,6 +14,8 @@ type PrepareResult struct {
 	Columns    []Column        `json:"columns"`
 	Parameters []Parameter     `json:"parameters"`
 	Stars      []StarExpansion `json:"stars,omitempty"`
+	// DynamicResult means that DuckDB will discover result columns at execution.
+	DynamicResult bool `json:"dynamic_result,omitempty"`
 }
 
 // StarExpansion is what a star in a target list stands for. The analyzer
@@ -34,6 +36,10 @@ type StarExpansion struct {
 	Alias string `json:"alias,omitempty"`
 
 	Columns []StarColumn `json:"columns"`
+
+	// ResultColumn is the offset of this expansion in the statement's
+	// result columns, or -1 when it belongs to a nested query.
+	ResultColumn int `json:"-"`
 }
 
 // StarColumn is a single column a star expanded to.

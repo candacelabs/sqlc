@@ -541,6 +541,24 @@ func (a *application) apply(parent ast.Node, name string, iter *iterator, n ast.
 		a.apply(n, "CollClause", nil, n.CollClause)
 		a.apply(n, "Constraints", nil, n.Constraints)
 
+	case *ast.PivotRef:
+		a.apply(n, "Source", nil, n.Source)
+		a.apply(n, "Columns", nil, n.Columns)
+		a.apply(n, "Aggregates", nil, n.Aggregates)
+
+	case *ast.PivotColumn:
+		a.apply(n, "Expressions", nil, n.Expressions)
+
+	case *ast.DescribeRef:
+		a.apply(n, "Query", nil, n.Query)
+
+	case *ast.UnpackExpr:
+		a.apply(n, "Value", nil, n.Value)
+
+	case *ast.StarExpr:
+		a.apply(n, "Selector", nil, n.Selector)
+		a.apply(n, "Replace", nil, n.Replace)
+
 	case *ast.CreateTypeAliasStmt:
 		a.apply(n, "Name", nil, n.Name)
 		a.apply(n, "Target", nil, n.Target)
