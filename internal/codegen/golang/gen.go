@@ -377,13 +377,14 @@ func checkNoTimesForMySQLCopyFrom(queries []Query) error {
 func filterUnusedStructs(enums []Enum, structs []Struct, queries []Query, qualifier string) ([]Enum, []Struct) {
 	keepTypes := make(map[string]struct{})
 
-	keep := func(t string) {
-		keepTypes[t] = struct{}{}
-		// Also store the bare type name so that lookups against
-		// bare struct/enum names match even when types have been
-		// qualified with the models package prefix (e.g. "model.User").
-		if bare := stripQualifier(t, qualifier); bare != t {
-			keepTypes[bare] = struct{}{}
+	var keep func(string)
+	keep = func(t string) {
+		bare := trimSliceAndPointerPrefix(stripQualifier(t, qualifier))
+		keepTypes[bare] = struct{}{}
+		if _, args, ok := splitGenericType(bare); ok {
+			for _, arg := range args {
+				keep(arg)
+			}
 		}
 	}
 
@@ -413,8 +414,7 @@ func filterUnusedStructs(enums []Enum, structs []Struct, queries []Query, qualif
 	for _, enum := range enums {
 		_, keep := keepTypes[enum.Name]
 		_, keepNull := keepTypes["Null"+enum.Name]
-		_, keepPointer := keepTypes["*"+enum.Name]
-		if keep || keepNull || keepPointer {
+		if keep || keepNull {
 			keepEnums = append(keepEnums, enum)
 		}
 	}

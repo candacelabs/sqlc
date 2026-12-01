@@ -265,10 +265,9 @@ func (c *Catalog) TypeOID(name string) (int64, error) {
 }
 
 // familyOIDByName finds the family row a bare name refers to, alias rows
-// included, in the default namespaces: the catalog's own, PostgreSQL's
-// system catalog and the dialect's default schema, in that order of
-// preference. A type in any other namespace is reached by qualifying it,
-// as PostgreSQL reaches one off the search path.
+// included, in the default namespaces: PostgreSQL's system catalog, the
+// dialect's default schema and public, in that order of preference. A type
+// in any other namespace is reached by qualifying it.
 func (c *Catalog) familyOIDByName(name string) (int64, error) {
 	nsOIDs, err := c.defaultNamespaceOIDs()
 	if err != nil {
@@ -294,12 +293,11 @@ func (c *Catalog) familyOIDByName(name string) (int64, error) {
 // defaultNamespaceOIDs lists the namespaces a bare type name is looked up
 // in, in order of preference, skipping any the catalog does not have yet.
 func (c *Catalog) defaultNamespaceOIDs() ([]int64, error) {
-	names := []string{"pg_catalog", "public"}
-	if c.dialectOID != 0 {
-		if name, _ := c.DialectFlag(c.dialectOID, FlagDefaultSchema); name != "" {
-			names = append(names, name)
-		}
+	names := []string{"pg_catalog"}
+	if schema := c.defaultTypeSchema(); schema != "public" {
+		names = append(names, schema)
 	}
+	names = append(names, "public")
 	out := make([]int64, 0, len(names))
 	for _, name := range names {
 		oid, err := c.namespaceOIDByName(name)
@@ -368,12 +366,7 @@ func splitQualifiedName(name string) (ns, bare string) {
 func (c *Catalog) declaredTypeNamespace(name string) (int64, string, error) {
 	ns, bare := splitQualifiedName(name)
 	if ns == "" {
-		if c.dialectOID != 0 {
-			ns, _ = c.DialectFlag(c.dialectOID, FlagDefaultSchema)
-		}
-		if ns == "" {
-			return 0, bare, nil
-		}
+		ns = c.defaultTypeSchema()
 	}
 	oid, err := c.NamespaceOID(ns)
 	if err != nil {
@@ -416,8 +409,10 @@ func (c *Catalog) CreateTypeWithArgs(spec TypeSpec, args []TypeArg) (int64, erro
 	if err != nil {
 		return 0, err
 	}
-	if err := c.createComparisons(oid); err != nil {
-		return 0, err
+	if spec.CanonicalOID == 0 {
+		if err := c.createComparisons(oid); err != nil {
+			return 0, err
+		}
 	}
 	return oid, c.insertTypeArgs(oid, spec.Expr, args, argOIDs)
 }
@@ -596,12 +591,18 @@ func (c *Catalog) TypeExprOf(oid int64) (*TypeExpr, error) {
 
 // qualifiedName is the name a type row is known by in an expression: its
 // name, qualified with its namespace when that is not one of the dialect's
-// defaults, as format_type prints a type off the search path. An
-// instance's key is built from these, so the array of one schema's mood is
-// a row apart from the array of another's.
+// defaults, as format_type prints a type off the search path. A named enum
+// uses its declaration schema so codegen can distinguish it from enums in
+// other schemas. An instance's key is built from these names.
 func (c *Catalog) qualifiedName(info TypeInfo) string {
-	if ns, err := c.namespaceName(info.NamespaceOID); err == nil && ns != "" && !slices.Contains(c.DefaultNamespaces(), ns) {
-		return ns + "." + info.Name
+	if ns, err := c.namespaceName(info.NamespaceOID); err == nil && ns != "" {
+		if info.Typtype == "e" {
+			if ns != c.defaultTypeSchema() {
+				return ns + "." + info.Name
+			}
+		} else if !slices.Contains(c.DefaultNamespaces(), ns) {
+			return ns + "." + info.Name
+		}
 	}
 	return info.Name
 }
@@ -714,6 +715,13 @@ func (c *Catalog) internType(t *TypeExpr, newFamily func(name string) (int64, er
 		return 0, nil, err
 	}
 	if len(t.Args) == 0 {
+		// A type alias can name an instance such as decimal(9, 2) or
+		// array(integer). Keep the target's arguments when it is nested
+		// inside another expression.
+		if !family.IsFamily() {
+			target, err := c.TypeExprOf(familyOID)
+			return familyOID, target, err
+		}
 		return familyOID, &TypeExpr{Name: c.qualifiedName(family)}, nil
 	}
 

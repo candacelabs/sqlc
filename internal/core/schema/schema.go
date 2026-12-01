@@ -28,6 +28,8 @@ func Apply(cat *core.Catalog, n ast.Node) error {
 		return applyDropTable(cat, v)
 	case *ast.CreateEnumStmt:
 		return applyCreateEnum(cat, v)
+	case *ast.CreateTypeAliasStmt:
+		return applyCreateTypeAlias(cat, v)
 	case *ast.CreateDomainStmt:
 		return applyCreateDomain(cat, v)
 	case *ast.CompositeTypeStmt:
@@ -376,6 +378,22 @@ func applyCreateEnum(cat *core.Catalog, stmt *ast.CreateEnumStmt) error {
 		labels = append(labels, core.TypeArg{String: &l})
 	}
 	_, err := cat.CreateTypeWithArgs(core.TypeSpec{Name: name, Typtype: "e", Category: "E"}, labels)
+	return err
+}
+
+func applyCreateTypeAlias(cat *core.Catalog, stmt *ast.CreateTypeAliasStmt) error {
+	name := declaredTypeName(stmt.Name)
+	if name == "" || stmt.Target == nil {
+		return fmt.Errorf("create type alias: missing name or target")
+	}
+	if cat.TypeDeclared(name) {
+		return nil
+	}
+	targetOID, err := cat.ResolveType(stmt.Target)
+	if err != nil {
+		return fmt.Errorf("type alias %q: %w", name, err)
+	}
+	_, err = cat.CreateTypeWithArgs(core.TypeSpec{Name: name, CanonicalOID: targetOID}, nil)
 	return err
 }
 

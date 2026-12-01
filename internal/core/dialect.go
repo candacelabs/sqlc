@@ -196,6 +196,15 @@ func (c *Catalog) QualifiesDuplicateColumns() bool {
 	return v == "true"
 }
 
+func (c *Catalog) defaultTypeSchema() string {
+	if c.dialectOID != 0 {
+		if name, _ := c.DialectFlag(c.dialectOID, FlagDefaultSchema); name != "" {
+			return name
+		}
+	}
+	return "public"
+}
+
 // DefaultNamespaces lists the namespaces a type is reported from without
 // qualification: the catalog's default, PostgreSQL's system catalog, and
 // the dialect's own default schema when it names one.

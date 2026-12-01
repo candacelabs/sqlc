@@ -75,5 +75,11 @@ func qualifyType(t string, models modelTypeSet, qualifier string) string {
 	if _, ok := models[rest]; ok {
 		return prefix.String() + qualifier + rest
 	}
+	if base, args, ok := splitGenericType(rest); ok {
+		for i, arg := range args {
+			args[i] = qualifyType(arg, models, qualifier)
+		}
+		return prefix.String() + base + "[" + strings.Join(args, ", ") + "]"
+	}
 	return t
 }

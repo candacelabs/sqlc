@@ -1,6 +1,8 @@
 package golang
 
 import (
+	"strings"
+
 	"github.com/sqlc-dev/sqlc/internal/codegen/golang/opts"
 	"github.com/sqlc-dev/sqlc/internal/plugin"
 )
@@ -16,17 +18,17 @@ import (
 // map to those; a UUID comes back as its bytes, which uuid.UUID scans. The
 // driver binds neither a Decimal nor a pointer to a map, so a DECIMAL
 // parameter is passed as its text, which DuckDB casts, and a STRUCT
-// parameter as a map. An ENUM is reported by the name it was created with,
-// which the catalog does not yet carry, so it maps to any until it does.
+// parameter as a map. Named enums use the generated type and nullable
+// wrapper. Anonymous and query-defined enums use the driver's string type.
 // JSON comes back decoded, as whatever value the document holds, which
 // only any holds, and is bound from its text, so a JSON parameter is a
 // string.
 func duckdbType(req *plugin.GenerateRequest, options *opts.Options, col *plugin.Column, param bool) string {
 	t, nullable := columnType(col)
 	if param {
-		return duckdbGoType(options, t, nullable, duckdbParam)
+		return duckdbGoType(req, options, t, nullable, duckdbParam)
 	}
-	return duckdbGoType(options, t, nullable, duckdbScan)
+	return duckdbGoType(req, options, t, nullable, duckdbScan)
 }
 
 // duckdbPlace is where a value of the type goes: scanned from a row,
@@ -38,17 +40,18 @@ const (
 	duckdbScan duckdbPlace = iota
 	duckdbParam
 	duckdbNested
+	duckdbParamNested
 )
 
-func duckdbGoType(options *opts.Options, t *plugin.TypeExpr, nullable bool, place duckdbPlace) string {
+func duckdbGoType(req *plugin.GenerateRequest, options *opts.Options, t *plugin.TypeExpr, nullable bool, place duckdbPlace) string {
 	null := func(typ, nullTyp string) string {
-		if place == duckdbNested {
+		if place == duckdbNested || place == duckdbParamNested {
 			nullTyp = ""
 		}
 		return nullableGoType(options, nullable, typ, nullTyp)
 	}
 	driver := func(typ, nullTyp string) string {
-		if place == duckdbNested {
+		if place == duckdbNested || place == duckdbParamNested {
 			return "any"
 		}
 		return nullableGoType(options, nullable, typ, nullTyp)
@@ -61,7 +64,11 @@ func duckdbGoType(options *opts.Options, t *plugin.TypeExpr, nullable bool, plac
 		if elem == nil {
 			typ = "[]any"
 		} else {
-			typ = "[]" + duckdbGoType(options, elem, elem.Nullable, duckdbNested)
+			elementPlace := duckdbNested
+			if place == duckdbParam || place == duckdbParamNested {
+				elementPlace = duckdbParamNested
+			}
+			typ = "[]" + duckdbGoType(req, options, elem, elem.Nullable, elementPlace)
 		}
 		if place == duckdbScan {
 			return "duckdb.Composite[" + typ + "]"
@@ -124,7 +131,7 @@ func duckdbGoType(options *opts.Options, t *plugin.TypeExpr, nullable bool, plac
 		}
 		return driver("duckdb.Decimal", "")
 
-	case "varchar", "char", "bpchar", "text", "string":
+	case "varchar", "char", "bpchar", "text", "string", "enum":
 		return null("string", "sql.NullString")
 
 	case "json":
@@ -152,6 +159,36 @@ func duckdbGoType(options *opts.Options, t *plugin.TypeExpr, nullable bool, plac
 		return driver("uuid.UUID", "uuid.NullUUID")
 
 	default:
+		if name := duckdbEnumGoName(req, options, typeExprName(t)); name != "" {
+			if place == duckdbParamNested {
+				// Composite binding works with the driver's primitive types.
+				return null("string", "")
+			}
+			if place == duckdbNested {
+				// A list can contain NULL and an enum can have an empty label.
+				return "*" + name
+			}
+			return null(name, "Null"+name)
+		}
 		return "any"
 	}
+}
+
+func duckdbEnumGoName(req *plugin.GenerateRequest, options *opts.Options, name string) string {
+	defaultSchema := enumDefaultSchema(req)
+	schemaName, enumName := defaultSchema, name
+	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+		schemaName, enumName = name[:dot], name[dot+1:]
+	}
+	for _, schema := range req.Catalog.Schemas {
+		if schema.Name != schemaName {
+			continue
+		}
+		for _, enum := range schema.Enums {
+			if enum.Name == enumName {
+				return StructName(enumSQLName(schemaName, enumName, defaultSchema), options)
+			}
+		}
+	}
+	return ""
 }

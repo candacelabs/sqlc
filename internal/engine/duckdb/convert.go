@@ -1117,16 +1117,20 @@ func (c *cc) convertCreateViewInfo(info *dw.CreateViewInfo) ast.Node {
 }
 
 func (c *cc) convertCreateTypeInfo(info *dw.CreateTypeInfo) ast.Node {
-	if !info.IsEnum {
-		return todo(info)
+	name := &ast.TypeName{
+		Schema: schemaName(info.Schema),
+		Name:   identifier(info.Name),
 	}
-	stmt := &ast.CreateEnumStmt{
-		TypeName: &ast.TypeName{
-			Schema: schemaName(info.Schema),
-			Name:   identifier(info.Name),
-		},
-		Vals: &ast.List{},
+	if info.Type != nil {
+		target, _ := c.convertTypeExpression(info.Type)
+		return &ast.CreateTypeAliasStmt{Name: name, Target: target}
 	}
+	if info.EnumQuery != nil {
+		// Query-defined enums have data-dependent labels. The driver reads
+		// them as strings, and the static catalog has no values to export.
+		return &ast.CreateTypeAliasStmt{Name: name, Target: &ast.TypeName{Name: "enum"}}
+	}
+	stmt := &ast.CreateEnumStmt{TypeName: name, Vals: &ast.List{}}
 	for _, val := range info.EnumValues {
 		stmt.Vals.Items = append(stmt.Vals.Items, &ast.String{Str: val})
 	}

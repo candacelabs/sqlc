@@ -764,6 +764,14 @@ func Walk(f Visitor, node ast.Node) {
 			Walk(f, n.Constraints)
 		}
 
+	case *ast.CreateTypeAliasStmt:
+		if n.Name != nil {
+			Walk(f, n.Name)
+		}
+		if n.Target != nil {
+			Walk(f, n.Target)
+		}
+
 	case *ast.CreateEnumStmt:
 		if n.TypeName != nil {
 			Walk(f, n.TypeName)

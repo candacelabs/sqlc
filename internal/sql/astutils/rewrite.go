@@ -541,6 +541,10 @@ func (a *application) apply(parent ast.Node, name string, iter *iterator, n ast.
 		a.apply(n, "CollClause", nil, n.CollClause)
 		a.apply(n, "Constraints", nil, n.Constraints)
 
+	case *ast.CreateTypeAliasStmt:
+		a.apply(n, "Name", nil, n.Name)
+		a.apply(n, "Target", nil, n.Target)
+
 	case *ast.CreateEnumStmt:
 		a.apply(n, "TypeName", nil, n.TypeName)
 		a.apply(n, "Vals", nil, n.Vals)
